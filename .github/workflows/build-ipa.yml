@@ -1,14 +1,14 @@
-name: Build DropLog
+name: Verify DropLog on macOS 15
 on:
   push:
-    branches: [main]
+    branches: [verify/macos-15]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - run: |
