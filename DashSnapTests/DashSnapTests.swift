@@ -324,7 +324,7 @@ final class DashSnapTests:XCTestCase {
     func testShopAndDeliverMapBubbleAbovePrice() {
         // Keep the Vision reading order and punctuation with fictional locations.
         let text = """
-        Silver Brook Ln
+        Maple Brook Ln
         Blue Lake Ln
         1234 Meadow Fields Ln
         $15.25 incl. tips
