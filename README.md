@@ -30,6 +30,12 @@ Offers without a unit show order history for the entire house. Specifying a unit
 
 DropLog does not extract customer names. Keep personal details out of manual notes and imported files. Existing notes can contain older text. To start over, review a private backup first and use Sync / CSV → Clear All Local Data. Confirming removes delivery records and pending scans on this device. It does not delete settings, exported files or data already received by another service.
 
+## Optional GitHub CSV pull
+
+In Sync / CSV, enter the repository as owner/repo and the branch (default main). Put the four UTF-8 backup files at the root of that branch. Use a private repository for delivery data. Leave GitHub Token blank for public files. For private access use a fine-grained token scoped to that repository with [Contents read permission](https://docs.github.com/en/rest/repos/contents#get-repository-content). Save it explicitly or enter it before pulling. Tokens are kept in the device Keychain per repository. Remove token switches that repository back to anonymous requests.
+
+Pull CSVs from GitHub imports addresses.csv, apartments.csv, gate_codes.csv and completed_orders.csv using the same merge rules as Files. The timestamped counts include updates. Missing files are skipped. If all four return 404, verify the branch, file names and repository access. This feature makes no scheduled requests and never uploads CSVs.
+
 ## Optional AI Webhook
 
 Off by default. Enter an HTTPS endpoint and bearer token in Settings, enable the toggle and tap Test Webhook. The test sends a test event without customer data. The token is stored in the iOS Keychain for that endpoint. Changing the URL or token disables sync until enabled again.

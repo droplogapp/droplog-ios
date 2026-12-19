@@ -177,6 +177,7 @@ struct ShareBackup:UIViewControllerRepresentable {
     let store = Store.shared
     @State private var type = CSV.addresses
     @State private var picking = false
+    @State private var pulling = false
     @State private var status = ""
     @State private var file:URL?
     @State private var backup:BackupFiles?
@@ -205,6 +206,11 @@ struct ShareBackup:UIViewControllerRepresentable {
                         }.buttonStyle(.plain)
                     }
                 }
+                .disabled(pulling)
+                GitHubPullCard(store:store,pulling:$pulling) {
+                    file = nil
+                    status = ""
+                }
                 Text("Export orders").eyebrow().padding(.top,8)
                 VStack(spacing:16) {
                     Button { export(store.today,"today") } label: { RowTitle("Today","\(store.today.count) orders","calendar",.sea) }
@@ -214,7 +220,7 @@ struct ShareBackup:UIViewControllerRepresentable {
                 if let file { ShareLink(item:file) { Label("Share "+file.lastPathComponent,systemImage:"square.and.arrow.up").primaryAction() } }
                 if !status.isEmpty { Text(status).font(.callout) }
                 Button("Clear All Local Data",role:.destructive) { confirmingReset = true }
-                    .buttonStyle(.bordered).padding(.top,12)
+                    .buttonStyle(.bordered).padding(.top,12).disabled(pulling)
                     .confirmationDialog("Clear All Local Data?",isPresented:$confirmingReset,titleVisibility:.visible) {
                         Button("Delete all delivery records",role:.destructive) {
                             do {
