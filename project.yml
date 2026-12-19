@@ -11,6 +11,10 @@ targets:
   DashSnap:
     type: application
     platform: iOS
+    entitlements:
+      path: DropLog.entitlements
+      properties:
+        com.apple.developer.usernotifications.time-sensitive: true
     sources:
       - path: DashSnap
         excludes: ["*.shortcut"]

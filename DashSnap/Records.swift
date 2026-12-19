@@ -56,7 +56,7 @@ extension Store {
     func manual(_ existing:CompletedOrder?,row:[String],unit:String) throws {
         var r = row
         let u = unit.clean
-        r[12] = money(r[11].amount-r[4].amount)
+        r[12] = money(max(0,r[11].amount-r[4].amount))
         r[15] = r[15].withOrderUnit(u)
         let o = existing ?? CompletedOrder(r)
         if existing != nil { adjust(o,by:-1) }

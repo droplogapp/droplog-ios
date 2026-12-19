@@ -57,6 +57,12 @@ import UniformTypeIdentifiers
                                 save()
                             }.font(.subheadline)
                         }
+                        if store.flagged(h.full) {
+                            Label("DO NOT DELIVER",systemImage:"exclamationmark.triangle.fill")
+                                .font(.headline.bold()).foregroundStyle(.white).padding(10)
+                                .frame(maxWidth:.infinity).background(Color(red:0.76,green:0.04,blue:0.08),in:RoundedRectangle(cornerRadius:12))
+                        }
+                        if store.pending.held == nil { ActiveMetrics(offer:h) }
                         RowTitle(h.full.isEmpty ? "Address not visible" : h.full,h.notes,"mappin.and.ellipse",.sea)
                         let gate = store.gate(h.full)
                         if !gate.isEmpty {
@@ -91,7 +97,7 @@ import UniformTypeIdentifiers
                         defer { busy = false; photo = nil }
                         do {
                             guard let data = try await item.loadTransferable(type:Data.self) else { throw CocoaError(.fileReadCorruptFile) }
-                            result = try await Capture.run(data)
+                            result = try await Capture.run(data,inApp:true)
                         } catch { result = error.localizedDescription }
                     }
                 }
@@ -253,7 +259,6 @@ struct ShareBackup:UIViewControllerRepresentable {
 }
 struct Preferences:View {
     @State private var showSetup = false
-    @AppStorage("assumeNoPlus") var assume = true
     @State private var status = "Checking…"
     @Environment(\.scenePhase) private var phase
     var body:some View {
@@ -269,15 +274,15 @@ struct Preferences:View {
                     }.padding(20).frame(maxWidth:.infinity,alignment:.leading)
                         .background(Dusk()).clipShape(RoundedRectangle(cornerRadius:24))
                 }.buttonStyle(.plain).sheet(isPresented:$showSetup) { ScanSetup() }
-                Text("Orders").eyebrow()
-                Toggle(isOn:$assume) { RowTitle("Assume no \"+\"","Hidden tip = $0","dollarsign.circle.fill",.sea) }.card()
+                Text("Offer Metrics").eyebrow()
+                MetricSettings()
                 Text("Notifications").eyebrow()
                 VStack(spacing:16) {
                     RowTitle("Local alerts",status,"bell.fill",.peach)
                     Button("Request permission") {
                         Task {
                             do {
-                                _ = try await UNUserNotificationCenter.current().requestAuthorization(options:[.alert,.sound])
+                                _ = try await UNUserNotificationCenter.current().requestAuthorization(options:[.alert])
                                 await refresh()
                             } catch { status = error.localizedDescription }
                         }

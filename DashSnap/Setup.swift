@@ -23,7 +23,7 @@ struct ScanSetup:View {
                     Button("Allow notifications") {
                         Task {
                             do {
-                                let yes = try await UNUserNotificationCenter.current().requestAuthorization(options:[.alert,.sound])
+                                let yes = try await UNUserNotificationCenter.current().requestAuthorization(options:[.alert])
                                 status = yes ? "Notifications enabled" : "Enable notifications in iPhone Settings."
                             } catch { status = error.localizedDescription }
                         }

@@ -14,7 +14,9 @@ Use Today → Analyze Screenshot to pick a screenshot. For hands-free use, enabl
 
 1. Scan an offer. Check the active address, items and mileage. Clear it if you skip the delivery.
 2. Optionally scan a dropoff to refine the address, add a unit and learn access details. A held dropoff takes priority over the offer. The app tracks one delivery at a time.
-3. Scan the payout once. Either the dropoff or the offer supplies the address. The default no-plus mode records the payout as offer pay with zero hidden tip. Turn it off to use the scanned offer for the difference. An unreadable payout preserves the active delivery.
+3. Scan the payout once. Either the dropoff or the offer supplies the address. DropLog keeps the offer amount and plus sign. Hidden tips are the positive difference between payout and offer, or zero when there is no offer. An unreadable payout preserves the active delivery.
+
+Settings → Offer Metrics controls hourly and per-mile rates in the active offer and notifications. A blank or zero minimum disables the threshold cue. All alerts are silent. Flagged offers and dropoffs request Time Sensitive delivery. Focus settings and the entitlements retained by your signing service determine delivery. The error haptic is limited to in-app analysis.
 
 Verify OCR before relying on access information. A hash on an address line indicates a unit. A numeric hash in instructions can be a gate code. Street codes assume a single local area. Restrict lock-screen previews if needed.
 

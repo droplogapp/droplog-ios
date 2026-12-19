@@ -99,7 +99,12 @@ func stamp(_ format:String, _ date:Date = Date()) -> String {
         let days = ["yyyy-MM-dd","M/d/yyyy","MM/dd/yyyy","M/d/yy","MM/dd/yy"].map { stamp($0) }
         return orders.filter { days.contains($0.fields[0]) }
     }
-    func process(_ s:Scan) throws -> String {
+    func flagged(_ full:String) -> Bool {
+        guard !full.house.isEmpty else { return false }
+        let keys = [full.key,full.house.key]
+        return addresses.contains { $0.flagged && keys.contains($0.fields[0].key) }
+    }
+    func process(_ s:Scan,metrics:OfferMetrics = .current) throws -> String {
         var lines:[String] = []
         var source:Scan?
         var saved:CompletedOrder?
@@ -113,13 +118,12 @@ func stamp(_ format:String, _ date:Date = Date()) -> String {
             if !s.address.isEmpty {
                 let a = record(s.full)
                 a.fields[3] = String(Int(a.fields[3].amount) + 1)
-                let buildingFlag = addresses.contains { $0.fields[0].key == s.address.house.key && $0.flagged }
-                if a.flagged || buildingFlag { lines.insert("DO NOT DELIVER",at:0) }
+                if flagged(s.full) { lines.insert("DO NOT DELIVER",at:0) }
                 repeatCustomer = repeatCustomer || a.fields[2].amount > 0 || (s.unit.isEmpty && addresses.contains { $0.fields[0].normalized == s.address.normalized && $0.fields[2].amount > 0 })
             }
             lines.append(repeatCustomer ? "Repeat customer" : "New customer")
             lines += previous.map(\.summary)
-            if s.minutes > 0 { lines.append("About $\(Int((s.pay / Double(s.minutes) * 60).rounded()))/hr") }
+            lines += metrics.lines(for:s)
         case .dropoff:
             guard !s.address.isEmpty else { return "" }
             var held = s
@@ -146,6 +150,7 @@ func stamp(_ format:String, _ date:Date = Date()) -> String {
                 } else { a.gate = code }
             }
             lines = accessLines(held.full,showName:false)
+            if flagged(held.full) { lines.insert("DO NOT DELIVER",at:0) }
             lines.append("Held: " + held.full)
             if !held.unit.isEmpty { lines += history(held.full).map(\.summary) }
         case .payout:
@@ -153,13 +158,11 @@ func stamp(_ format:String, _ date:Date = Date()) -> String {
             source = pending.held ?? pending.offer
             let h = source ?? Scan()
             let o = pending.offer.flatMap { matches($0,h) ? $0 : nil } ?? h
-            let assume = UserDefaults.standard.object(forKey:"assumeNoPlus") as? Bool ?? true
-            let plus = !assume && o.hasPlus
-            let pay = !assume && o.pay > 0 ? o.pay : s.pay
+            let offerPay = o.pay > 0 ? o.pay : s.pay
+            let hiddenTip = max(0,s.pay - offerPay)
             let now = Date()
-            let original = o.pay > 0 && (pay != o.pay || o.hasPlus) ? "Scanned offer $"+money(o.pay)+(o.hasPlus ? "+" : "") : ""
-            let notes = [original,o.minutes > 0 ? "Estimate \(o.minutes) min" : "",h.notes,h.unit.isEmpty ? "" : "Apt " + h.unit].filter { !$0.isEmpty }.joined(separator:" | ")
-            let row = [stamp("yyyy-MM-dd",now),stamp("HH:mm:ss",now),h.address,o.store,money(pay),String(plus),o.banner,String(h.items > 0 ? h.items : o.items),String(o.units),String(h.miles > 0 ? h.miles : o.miles),String(o.stops),money(s.pay),money(s.pay-pay),"false","false",notes]
+            let notes = [o.minutes > 0 ? "Estimate \(o.minutes) min" : "",h.notes,h.unit.isEmpty ? "" : "Apt " + h.unit].filter { !$0.isEmpty }.joined(separator:" | ")
+            let row = [stamp("yyyy-MM-dd",now),stamp("HH:mm:ss",now),h.address,o.store,money(offerPay),String(o.hasPlus),o.banner,String(h.items > 0 ? h.items : o.items),String(o.units),String(h.miles > 0 ? h.miles : o.miles),String(o.stops),money(s.pay),money(hiddenTip),"false","false",notes]
             let order = CompletedOrder(row)
             order.unit = h.unit
             order.basePay = s.base

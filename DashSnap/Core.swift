@@ -79,11 +79,12 @@ enum DashScreenParser {
         var labeled = false
         let lines = t.components(separatedBy:.newlines).map(\.clean).filter { !$0.isEmpty }
         for (index,line) in lines.enumerated() {
-            let above = index == 0 ? "" : lines[index-1]
-            let pickup = !above.cap(#"^(?:store|pick ?up|shop at|merchant)\b"#,0).isEmpty ||
-                (!s.store.isEmpty && above.localizedCaseInsensitiveContains(s.store)) ||
-                (!above.cap(#"^[a-z][a-z0-9 .&'’-]+$"#,0).isEmpty &&
-                 above.cap(#"^(?:deliver|customer|drop|address|accept|decline|guaranteed|offer|total|directions|map|estimated|shop and deliver)\b"#,0).isEmpty)
+            let pickup = isOffer && lines[max(0,index-2)..<index].contains { above in
+                if !s.store.isEmpty && above.localizedCaseInsensitiveContains(s.store) { return true }
+                if !above.cap(#"(?:^(?:store|pick ?up|shop at|merchant)\b|\b\d+\s+items?\b)"#,0).isEmpty { return true }
+                return !above.cap(#"^[•·\s-]*[a-z][a-z0-9 .&'’()•·-]+$"#,0).isEmpty &&
+                    above.cap(#"^(?:deliver|customer|drop|address|accept|decline|guaranteed|offer|total|directions|map|estimated|shop and deliver)\b"#,0).isEmpty
+            }
             let label = line.cap(#"^(?:deliver to|delivery address|drop[ -]?off|address)\s*:?\s*"#,0)
             let candidate = String(line.dropFirst(label.count)).clean
             defer { labeled = !label.isEmpty && candidate.isEmpty }
@@ -97,11 +98,13 @@ enum DashScreenParser {
             candidates.append(Candidate(house:house,unit:location.unitID,rank:rank,pickup:pickup && !marked))
         }
         // Skip only the first pickup when a credible alternative exists.
-        // A strict comparison preserves the earliest match at equal confidence.
         if isOffer, candidates.count > 1, candidates[0].pickup,
            candidates.dropFirst().contains(where:{ $0.rank >= candidates[0].rank }) {
             candidates.removeFirst()
         }
+        // Vision reads pickup before dropoff. Reverse only unlabelled offer ties
+        // so max still uses a strict ordering and explicit destinations win.
+        if isOffer && !candidates.contains(where:{ $0.rank > 4 }) { candidates.reverse() }
         if let best = candidates.max(by:{ $0.rank < $1.rank }) {
             s.address = best.house
             s.unit = best.unit

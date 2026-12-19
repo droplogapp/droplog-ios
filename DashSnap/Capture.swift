@@ -1,5 +1,6 @@
 import AppIntents
 import Vision
+import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
 
@@ -15,7 +16,16 @@ enum Capture {
         }
         return DashScreenParser.parse(text)
     }
-    @MainActor static func run(_ data:Data) async throws -> String {
+    static func notification(_ message:String,flagged:Bool) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = flagged ? "DO NOT DELIVER" : "DropLog"
+        content.sound = nil
+        content.interruptionLevel = flagged ? .timeSensitive : .active
+        let prefix = "DO NOT DELIVER\n"
+        content.body = flagged && message.hasPrefix(prefix) ? String(message.dropFirst(prefix.count)) : message
+        return content
+    }
+    @MainActor static func run(_ data:Data,inApp:Bool = false) async throws -> String {
         let scan = try await recognize(data)
         if scan.kind == .unknown && scan.notes == "setupTest" {
             UserDefaults.standard.set(true,forKey:"scanChecked")
@@ -23,8 +33,11 @@ enum Capture {
         }
         let message = try Store.shared.process(scan)
         if message.isEmpty { return "" }
-        let content = UNMutableNotificationContent()
-        content.body = message
+        let store = Store.shared
+        let flagged = (scan.kind == .offer && store.flagged(scan.full)) ||
+            (scan.kind == .dropoff && store.flagged(store.pending.held?.full ?? scan.full))
+        if flagged && inApp { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+        let content = notification(message,flagged:flagged)
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:UUID().uuidString,content:content,trigger:nil))
         return message
     }

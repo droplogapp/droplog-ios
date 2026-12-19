@@ -1,4 +1,5 @@
 import XCTest
+import UserNotifications
 @testable import DashSnap
 
 final class DashSnapTests:XCTestCase {
@@ -248,9 +249,9 @@ final class DashSnapTests:XCTestCase {
         }
         for marker in ["Shop at","Pick up","Example Market","Unlabeled Merchant"] {
             XCTAssertEqual(address(marker+"\n123 Main St"),"123 Main St")
-            XCTAssertEqual(address(marker+"\n123 Main St\n456 Second Rd\n789 Other Dr"),"456 Second Rd")
+            XCTAssertEqual(address(marker+"\n123 Main St\n456 Second Rd\n789 Other Dr"),"789 Other Dr")
         }
-        XCTAssertEqual(address("123 Main St\n456 Other Rd"),"123 Main St")
+        XCTAssertEqual(address("123 Main St\n456 Other Rd"),"456 Other Rd")
         XCTAssertEqual(address("123 Main St\n2 Map Points"),"123 Main St")
         XCTAssertEqual(address("123 Main St\nDelivery address: 456 Second Rd"),"456 Second Rd")
     }
@@ -318,5 +319,62 @@ final class DashSnapTests:XCTestCase {
         XCTAssertEqual([db.addresses.count,db.apartments.count,db.gates.count,db.orders.count],[0,0,0,0])
         _ = try db.load(.addresses,csv)
         XCTAssertEqual(db.addresses.count,1)
+    }
+
+    func testLastOfferDestination() {
+        for merchant in ["Market (15 items)", "• Market\n15 items (17 units)", "Market • (15 items)"] {
+            let offer = "Accept\n$15.00\n\(merchant)\n100 Market Pkwy\n200 Oak Ln"
+            XCTAssertEqual(DashScreenParser.parse(offer).address,"200 Oak Ln")
+            XCTAssertEqual(DashScreenParser.parse(offer+"\n2 Blue boxes").address,"200 Oak Ln")
+            XCTAssertEqual(DashScreenParser.parse(offer+"\nDeliver to: 300 Third Rd\n400 Fourth St").address,"300 Third Rd")
+        }
+        XCTAssertEqual(DashScreenParser.parse("Dropoff\n100 Main St\n200 Oak Ln").address,"100 Main St")
+    }
+
+    @MainActor func testAutomaticOfferPay() async throws {
+        let db = try Store(memory:true)
+        for (offer,paid,plus,tip) in [(10.0,13.25,true,"3.25"),(10,10,false,"0.00"),(10,8,true,"0.00"),(0,8,false,"0.00")] {
+            if offer > 0 {
+                _ = try db.process(Scan(kind:.offer,address:"123 Main St",pay:offer,hasPlus:plus))
+            }
+            _ = try db.process(Scan(kind:.payout,pay:paid))
+            let row = try XCTUnwrap(db.orders.last?.fields)
+            XCTAssertEqual(row[4],money(offer > 0 ? offer : paid))
+            XCTAssertEqual(row[5],String(plus))
+            XCTAssertEqual(row[12],tip)
+        }
+    }
+
+    @MainActor func testMetricThresholds() async throws {
+        let db = try Store(memory:true)
+        let offer = Scan(kind:.offer,address:"123 Main St",pay:12,miles:8,minutes:30)
+        XCTAssertEqual(OfferMetrics().lines(for:offer),["About $24/hr"])
+        var prefs = OfferMetrics(mileage:true,minimumHour:"25",minimumMile:"2")
+        XCTAssertEqual(try db.process(offer,metrics:prefs),"New customer\nAbout $24/hr (below $25/hr)\n$1.50/mi (below $2.00/mi)")
+        prefs.hourly = false
+        prefs.minimumMile = "1.50"
+        XCTAssertEqual(prefs.lines(for:offer),["$1.50/mi"])
+        prefs.minimumMile = "0"
+        XCTAssertEqual(prefs.lines(for:offer),["$1.50/mi"])
+        XCTAssertTrue(prefs.lines(for:Scan()).isEmpty)
+    }
+
+    @MainActor func testSilentFlaggedNotifications() async throws {
+        let db = try Store(memory:true)
+        db.record("123 Main Street").fields[5] = "DO NOT DELIVER"
+        for kind in [Scan.Kind.offer,.dropoff] {
+            let scan = Scan(kind:kind,address:"123 Main St",unit:"2")
+            let message = try db.process(scan)
+            XCTAssertTrue(message.hasPrefix("DO NOT DELIVER\n"))
+            let content = Capture.notification(message,flagged:db.flagged(scan.full))
+            XCTAssertNil(content.sound)
+            XCTAssertEqual(content.title,"DO NOT DELIVER")
+            XCTAssertEqual(content.interruptionLevel,.timeSensitive)
+            XCTAssertFalse(content.body.contains("DO NOT DELIVER"))
+        }
+        let content = Capture.notification("New customer",flagged:false)
+        XCTAssertEqual(content.title,"DropLog")
+        XCTAssertNil(content.sound)
+        XCTAssertEqual(content.interruptionLevel,.active)
     }
 }
