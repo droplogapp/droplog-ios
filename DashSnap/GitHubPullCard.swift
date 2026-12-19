@@ -20,7 +20,7 @@ import SwiftUI
             Group {
                 VStack(alignment:.leading,spacing:5) {
                     Text("Repository").font(.caption)
-                    TextField("owner/repo",text:$repository)
+                    TextField("username/droplog-data",text:$repository)
                 }
                 VStack(alignment:.leading,spacing:5) {
                     Text("Branch").font(.caption)
