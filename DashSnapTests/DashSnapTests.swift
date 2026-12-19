@@ -321,6 +321,49 @@ final class DashSnapTests:XCTestCase {
         XCTAssertEqual(db.addresses.count,1)
     }
 
+    func testShopAndDeliverMapBubbleAbovePrice() {
+        // Keep the Vision reading order and punctuation with fictional locations.
+        let text = """
+        Silver Brook Ln
+        Blue Lake Ln
+        1234 Meadow Fields Ln
+        $15.25 incl. tips
+        2 stops (1.2 mi) · 33 min
+        Shop & deliver
+        M-K-T
+        5678 E Sample City Pkwy, Sample City, 00000 XX
+        Shop for 15 items (17 units, ~23 min)
+        Customer dropoff
+        Accept
+        """
+        let scan = DashScreenParser.parse(text)
+        XCTAssertEqual(scan.kind,.offer)
+        XCTAssertEqual(scan.address,"1234 Meadow Fields Ln")
+        XCTAssertEqual(scan.pay,15.25)
+        XCTAssertEqual(scan.minutes,33)
+        XCTAssertEqual(scan.items,15)
+        XCTAssertEqual(scan.miles,1.2)
+    }
+
+    func testMapAndSheetCandidatePriority() {
+        func address(_ lines:String) -> String {
+            DashScreenParser.parse(lines+"\nAccept\n33 min").address
+        }
+        let map = "Blue Lake Ln\n123 Main St\n$15.25\n"
+        XCTAssertEqual(address(map+"456 Market Rd"),"123 Main St")
+        XCTAssertEqual(address(map+"M-K-T\n456 Market Rd"),"123 Main St")
+        for label in ["Deliver to","Delivery address","Drop-off"] {
+            XCTAssertEqual(address(map+label+"\n789 Oak Ln\nShop for 3 items"),"789 Oak Ln")
+        }
+        // Neither the position of the pickup nor its merchant name is required.
+        for cue in ["Shop for 3 items","Pick up","Customer dropoff"] {
+            XCTAssertEqual(address("$15.25\n123 Main St\n456 Market Rd\n•\n•\n"+cue),"123 Main St")
+        }
+        XCTAssertEqual(address("$15.25\n123 Main St\nM-K-T\n456 Market Rd"),"123 Main St")
+        XCTAssertEqual(address("123 Main St\n456 Oak Ln\n$15.25"),"123 Main St")
+        XCTAssertEqual(address("$15.25\n123 Main St\n456 Oak Ln"),"456 Oak Ln")
+    }
+
     func testLastOfferDestination() {
         for merchant in ["Market (15 items)", "• Market\n15 items (17 units)", "Market • (15 items)"] {
             let offer = "Accept\n$15.00\n\(merchant)\n100 Market Pkwy\n200 Oak Ln"
