@@ -69,6 +69,7 @@ struct MetricSettings:View {
 
 struct ActiveMetrics:View {
     let offer:Scan
+    init(offer:Scan) { self.offer = offer }
     private var prefs = MetricPreferences()
     var body:some View {
         ForEach(prefs.metrics.lines(for:offer),id:\.self) { line in
