@@ -112,7 +112,7 @@ func stamp(_ format:String, _ date:Date = Date()) -> String {
         case .unknown: return ""
         case .offer:
             pending.offer = s
-            lines = accessLines(s.full,showName:true)
+            lines = accessLines(s.full)
             let previous = history(s.full,wholeHouse:s.unit.isEmpty)
             var repeatCustomer = !previous.isEmpty
             if !s.address.isEmpty {
@@ -149,7 +149,7 @@ func stamp(_ format:String, _ date:Date = Date()) -> String {
                     apt.fields[5] = code
                 } else { a.gate = code }
             }
-            lines = accessLines(held.full,showName:false)
+            lines = accessLines(held.full)
             if flagged(held.full) { lines.insert("DO NOT DELIVER",at:0) }
             lines.append("Held: " + held.full)
             if !held.unit.isEmpty { lines += history(held.full).map(\.summary) }

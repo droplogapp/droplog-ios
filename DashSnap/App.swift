@@ -39,11 +39,17 @@ import UniformTypeIdentifiers
         let orders = store.today
         let pickerTitle = busy ? "Reading…" : "Analyze Screenshot"
         NavigationStack {
-            Page(title:"Today",add:{ editor = OrderSelection() }) {
+            Page(title:"Today") {
                 Earnings(orders:orders)
                 PhotosPicker(selection:$photo,matching:.images) {
                     Label(pickerTitle,systemImage:"text.viewfinder").primaryAction()
                 }.buttonStyle(.plain).disabled(busy)
+                Button { editor = OrderSelection() } label: {
+                    Label("Add Order",systemImage:"plus.circle.fill")
+                        .font(.subheadline.bold()).foregroundStyle(Color.iris)
+                        .frame(maxWidth:.infinity).padding(.vertical,10)
+                        .background(Color.iris.opacity(0.12),in:RoundedRectangle(cornerRadius:14))
+                }.buttonStyle(.plain)
                 if !result.isEmpty { Text(result).font(.callout).card() }
                 if let h = store.pending.held ?? store.pending.offer {
                     VStack(alignment:.leading,spacing:16) {

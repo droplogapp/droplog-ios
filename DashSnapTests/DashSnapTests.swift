@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import UserNotifications
 @testable import DashSnap
 
@@ -173,7 +174,8 @@ final class DashSnapTests:XCTestCase {
         apt.fields[7] = "Use buzzer"
         let summary = try db.process(offer)
         XCTAssertTrue(summary.contains("Example Apartments"))
-        XCTAssertTrue(summary.contains("Use buzzer"))
+        XCTAssertTrue(summary.contains("Gated, no code"))
+        XCTAssertFalse(summary.contains("Use buzzer"))
     }
 
     @MainActor func testEditsAndBackup() async throws {
@@ -419,5 +421,76 @@ final class DashSnapTests:XCTestCase {
         XCTAssertEqual(content.title,"DropLog")
         XCTAssertNil(content.sound)
         XCTAssertEqual(content.interruptionLevel,.active)
+    }
+
+    @MainActor func testScreenshotWebhookJPEG() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        for (width,height,inApp) in [(960,1920,true),(1920,960,false),(120,240,false)] {
+            let size = CGSize(width:width,height:height)
+            let bytes = UIGraphicsImageRenderer(size:size,format:format).pngData { context in
+                UIColor.purple.setFill()
+                context.fill(CGRect(origin:.zero,size:size))
+            }
+            let payload = try XCTUnwrap(HookPayload.screenshot(bytes,inApp:inApp))
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with:JSONEncoder().encode(payload)) as? [String:Any])
+            XCTAssertEqual(json["event"] as? String,"screenshot")
+            XCTAssertEqual(json["mime_type"] as? String,"image/jpeg")
+            XCTAssertEqual(json["in_app"] as? Bool,inApp)
+            XCTAssertNotNil(json["timestamp"])
+            XCTAssertNil(json["scan"])
+            let encoded = try XCTUnwrap(json["image_base64"] as? String)
+            let jpeg = try XCTUnwrap(Data(base64Encoded:encoded))
+            XCTAssertTrue(jpeg.starts(with:[0xff,0xd8,0xff]))
+            let image = try XCTUnwrap(UIImage(data:jpeg)?.cgImage)
+            XCTAssertEqual(max(image.width,image.height),min(1280,max(width,height)))
+            XCTAssertEqual(image.width*height,image.height*width)
+        }
+        XCTAssertNil(HookPayload.screenshot(Data(),inApp:true))
+    }
+
+    func testDailyGoal() {
+        let unset = DailyGoal(target:0,total:50)
+        XCTAssertFalse(unset.isSet)
+        XCTAssertEqual(unset.progress,0)
+        XCTAssertEqual(unset.remaining,0)
+        let partial = DailyGoal(target:100,total:32.75)
+        XCTAssertEqual(partial.remaining,67.25)
+        XCTAssertEqual(partial.progress,0.3275,accuracy:0.00001)
+        let exact = DailyGoal(target:0.30,total:0.10+0.20)
+        XCTAssertEqual(exact.remaining,0)
+        XCTAssertEqual(exact.progress,1)
+        XCTAssertEqual(exact.status,"Goal met")
+        let over = DailyGoal(target:100,total:115.25)
+        XCTAssertEqual(over.remaining,0)
+        XCTAssertEqual(over.progress,1)
+        XCTAssertEqual(over.status,"Goal met · +$15.25")
+    }
+
+    @MainActor func testApartmentBannerNeverContainsNotes() async throws {
+        let db = try Store(memory:true)
+        let address = "123 Main St"
+        let apt = db.ensureApartment(address)
+        let notes = "Leasing office 555-0100. Listing research: call before arrival."
+        apt.fields[0] = "Example Apartments"
+        apt.fields[4] = "true"
+        apt.fields[7] = notes
+        for kind in [Scan.Kind.offer,.dropoff] {
+            for code in ["0000",""] {
+                apt.fields[5] = code
+                let message = try db.process(Scan(kind:kind,address:address,unit:"2"))
+                let banner = Capture.notification(message,flagged:false).body
+                XCTAssertTrue(banner.contains("Example Apartments"))
+                XCTAssertTrue(banner.contains(code.isEmpty ? "Gated, no code" : "Gate: 0000"))
+                XCTAssertEqual(banner.contains("Gated, no code"),code.isEmpty)
+                XCTAssertFalse(banner.contains("Leasing"))
+                XCTAssertFalse(banner.contains("555-0100"))
+                XCTAssertFalse(banner.contains("Listing"))
+                XCTAssertEqual(apt.fields[7],notes)
+            }
+        }
+        apt.fields[4] = "false"
+        XCTAssertEqual(db.accessLines(address),["Example Apartments"])
     }
 }

@@ -1,5 +1,7 @@
 import SwiftUI
 import Security
+import UIKit
+import ImageIO
 
 struct HookPayload: Encodable {
     let event:String
@@ -11,6 +13,24 @@ struct HookPayload: Encodable {
     var apartment:[String:String]?
     var street:[String:String]?
     var deleted:Bool?
+    var image_base64:String?
+    var mime_type:String?
+    var in_app:Bool?
+
+    static func screenshot(_ data:Data,inApp:Bool) -> HookPayload? {
+        // Downsample during decode and apply the source orientation. Re-encoding
+        // a fresh bitmap avoids forwarding the source file's metadata.
+        guard let source = CGImageSourceCreateWithData(data as CFData,nil) else { return nil }
+        let options:[CFString:Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways:true,
+            kCGImageSourceCreateThumbnailWithTransform:true,
+            kCGImageSourceThumbnailMaxPixelSize:1280
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source,0,options as CFDictionary),
+              let jpeg = UIImage(cgImage:image).jpegData(compressionQuality:0.72) else { return nil }
+        return HookPayload(event:"screenshot",image_base64:jpeg.base64EncodedString(),
+                           mime_type:"image/jpeg",in_app:inApp)
+    }
 }
 
 extension CSV {
@@ -54,17 +74,26 @@ final class Webhook:NSObject,URLSessionTaskDelegate {
         completionHandler(nil)
     }
     static func send(_ payload:HookPayload) {
+        _ = enqueue(event:payload.event) { payload }
+    }
+
+    static func sendScreenshot(_ data:Data,inApp:Bool) -> Bool {
+        enqueue(event:"screenshot") { HookPayload.screenshot(data,inApp:inApp) }
+    }
+
+    private static func enqueue(event:String,makePayload:@escaping @Sendable () -> HookPayload?) -> Bool {
         let prefs = UserDefaults.standard
         guard prefs.bool(forKey:"hookEnabled"),let target = prefs.string(forKey:"hookURL"),
-              let url = endpoint(target) else { return }
+              let url = endpoint(target) else { return false }
         Task.detached(priority:.utility) {
             let defaults = UserDefaults.standard
             func report(_ message:String) {
                 if defaults.string(forKey:"hookURL") == target {
-                    defaults.set(stamp("MMM d HH:mm:ss")+" · "+payload.event+" · "+message,forKey:"hookStatus")
+                    defaults.set(stamp("MMM d HH:mm:ss")+" · "+event+" · "+message,forKey:"hookStatus")
                 }
             }
             guard let token = HookKey.read(target),!token.isEmpty else { report("Token unavailable"); return }
+            guard let payload = makePayload() else { report("Image conversion failed"); return }
             var request = URLRequest(url:url,timeoutInterval:15)
             request.httpMethod = "POST"
             request.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")
@@ -79,6 +108,7 @@ final class Webhook:NSObject,URLSessionTaskDelegate {
                 report((200..<300).contains(code) ? "Sent" : "Failed (HTTP \(code))")
             } catch { report("Not sent · check connection") }
         }
+        return true
     }
 }
 
@@ -94,7 +124,7 @@ struct HookSettings:View {
             Toggle("Enable Webhook",isOn:Binding(get:{enabled},set:{ value in
                 if value { enabled = configure() } else { enabled = false }
             }))
-            Text("When enabled, scans and edits send addresses, gate codes and earnings to this endpoint. Screenshots stay on your device.").font(.footnote).foregroundStyle(.secondary)
+            Text("When enabled, every image analyzed with Scan Drop or the picker is sent to your HTTPS webhook, even unrecognized screens and setup tests. Images can contain personal information. Parsed scans and edits, including addresses, gate codes and earnings, are sent separately.").font(.footnote).foregroundStyle(.secondary)
             TextField("Webhook URL",text:$url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             SecureField(saved == url && !saved.isEmpty ? "Bearer token saved · enter to replace" : "Bearer Token",text:$token)
             Button("Test Webhook") {
