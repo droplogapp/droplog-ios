@@ -1,7 +1,5 @@
 import SwiftUI
 import Security
-import UIKit
-import ImageIO
 
 struct HookPayload: Encodable {
     let event:String
@@ -17,19 +15,30 @@ struct HookPayload: Encodable {
     var mime_type:String?
     var in_app:Bool?
 
-    static func screenshot(_ data:Data,inApp:Bool) -> HookPayload? {
-        // Downsample during decode and apply the source orientation. Re-encoding
-        // a fresh bitmap avoids forwarding the source file's metadata.
-        guard let source = CGImageSourceCreateWithData(data as CFData,nil) else { return nil }
-        let options:[CFString:Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways:true,
-            kCGImageSourceCreateThumbnailWithTransform:true,
-            kCGImageSourceThumbnailMaxPixelSize:1280
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source,0,options as CFDictionary),
-              let jpeg = UIImage(cgImage:image).jpegData(compressionQuality:0.72) else { return nil }
-        return HookPayload(event:"screenshot",image_base64:jpeg.base64EncodedString(),
-                           mime_type:"image/jpeg",in_app:inApp)
+    var ocr_text:String?
+    var scan_kind:String?
+    var ocr_error:Bool?
+    var ocr_truncated:Bool?
+
+    static func screenshot(text:String,kind:Scan.Kind,inApp:Bool,ocrError:Bool = false) -> HookPayload {
+        // Count JSON escaping and multibyte characters as well as the character limit.
+        // Reserve room for the event envelope and never split a grapheme.
+        var end = text.startIndex
+        var budget = 9_000
+        for character in text.prefix(8_000) {
+            for scalar in character.unicodeScalars {
+                switch scalar.value {
+                case 8,9,10,12,13,34,47,92: budget -= 2
+                case 0..<32: budget -= 6
+                default: budget -= scalar.utf8.count
+                }
+            }
+            if budget < 0 { break }
+            text.formIndex(after:&end)
+        }
+        return HookPayload(event:"screenshot",in_app:inApp,ocr_text:String(text[..<end]),
+                           scan_kind:kind.rawValue,ocr_error:ocrError ? true : nil,
+                           ocr_truncated:end < text.endIndex ? true : nil)
     }
 }
 
@@ -73,42 +82,58 @@ final class Webhook:NSObject,URLSessionTaskDelegate {
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping (URLRequest?) -> Void) {
         completionHandler(nil)
     }
-    static func send(_ payload:HookPayload) {
-        _ = enqueue(event:payload.event) { payload }
-    }
-
-    static func sendScreenshot(_ data:Data,inApp:Bool) -> Bool {
-        enqueue(event:"screenshot") { HookPayload.screenshot(data,inApp:inApp) }
-    }
-
-    private static func enqueue(event:String,makePayload:@escaping @Sendable () -> HookPayload?) -> Bool {
+    static var configuredTarget:String? {
         let prefs = UserDefaults.standard
         guard prefs.bool(forKey:"hookEnabled"),let target = prefs.string(forKey:"hookURL"),
-              let url = endpoint(target) else { return false }
+              endpoint(target) != nil else { return nil }
+        return target
+    }
+
+    static func send(_ payload:HookPayload) {
+        guard let target = configuredTarget else { return }
         Task.detached(priority:.utility) {
-            let defaults = UserDefaults.standard
-            func report(_ message:String) {
-                if defaults.string(forKey:"hookURL") == target {
-                    defaults.set(stamp("MMM d HH:mm:ss")+" · "+event+" · "+message,forKey:"hookStatus")
-                }
-            }
-            guard let token = HookKey.read(target),!token.isEmpty else { report("Token unavailable"); return }
-            guard let payload = makePayload() else { report("Image conversion failed"); return }
-            var request = URLRequest(url:url,timeoutInterval:15)
-            request.httpMethod = "POST"
-            request.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")
-            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
-            do {
-                request.httpBody = try JSONEncoder().encode(payload)
-                guard defaults.bool(forKey:"hookEnabled"),defaults.string(forKey:"hookURL") == target else { return }
-                let session = URLSession(configuration:.ephemeral,delegate:Webhook(),delegateQueue:nil)
-                defer { session.finishTasksAndInvalidate() }
-                let (_,response) = try await session.data(for:request)
-                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                report((200..<300).contains(code) ? "Sent" : "Failed (HTTP \(code))")
-            } catch { report("Not sent · check connection") }
+            _ = await post(payload,target:target,timeout:15)
         }
-        return true
+    }
+
+    static func sendScreenshot(text:String,kind:Scan.Kind,inApp:Bool,ocrError:Bool = false) async -> Bool {
+        guard configuredTarget != nil else { return false }
+        return await sendAndWait(.screenshot(text:text,kind:kind,inApp:inApp,ocrError:ocrError))
+    }
+
+    static func sendAndWait(_ payload:HookPayload) async -> Bool {
+        guard let target = configuredTarget else { return false }
+        return await post(payload,target:target,timeout:10)
+    }
+
+    private static func post(_ payload:HookPayload,target:String,timeout:TimeInterval) async -> Bool {
+        guard let url = endpoint(target),configuredTarget == target else { return false }
+        func report(_ message:String) {
+            if configuredTarget == target {
+                UserDefaults.standard.set(stamp("MMM d HH:mm:ss")+" · "+payload.event+" · "+message,forKey:"hookStatus")
+            }
+        }
+        guard let token = HookKey.read(target),!token.isEmpty else { report("Token unavailable"); return false }
+        var request = URLRequest(url:url,timeoutInterval:timeout)
+        request.httpMethod = "POST"
+        request.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")
+        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        do {
+            request.httpBody = try JSONEncoder().encode(payload)
+            guard configuredTarget == target else { return false }
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForResource = timeout
+            let session = URLSession(configuration:config,delegate:Webhook(),delegateQueue:nil)
+            defer { session.finishTasksAndInvalidate() }
+            let (_,response) = try await session.data(for:request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let sent = (200..<300).contains(code)
+            report(sent ? "Sent" : "Failed (HTTP \(code))")
+            return sent
+        } catch {
+            report("Not sent · check connection")
+            return false
+        }
     }
 }
 
@@ -124,7 +149,7 @@ struct HookSettings:View {
             Toggle("Enable Webhook",isOn:Binding(get:{enabled},set:{ value in
                 if value { enabled = configure() } else { enabled = false }
             }))
-            Text("When enabled, every image analyzed with Scan Drop or the picker is sent to your HTTPS webhook, even unrecognized screens and setup tests. Images can contain personal information. Parsed scans and edits, including addresses, gate codes and earnings, are sent separately.").font(.footnote).foregroundStyle(.secondary)
+            Text("When enabled, every scan sends on-device OCR text to your HTTPS webhook, including unrecognized screens and setup tests. The image stays on this device. Text may include personal information. Parsed scans and edits, including addresses, gate codes and earnings, are sent separately.").font(.footnote).foregroundStyle(.secondary)
             TextField("Webhook URL",text:$url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             SecureField(saved == url && !saved.isEmpty ? "Bearer token saved · enter to replace" : "Bearer Token",text:$token)
             Button("Test Webhook") {

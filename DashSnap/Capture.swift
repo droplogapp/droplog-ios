@@ -5,16 +5,22 @@ import UniformTypeIdentifiers
 import UserNotifications
 
 enum Capture {
-    static func recognize(_ data:Data) async throws -> Scan {
+    static func ocrText(_ data:Data) throws -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["en-US"]
         try VNImageRequestHandler(data:data,options:[:]).perform([request])
-        let text = request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator:"\n") ?? ""
+        return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator:"\n") ?? ""
+    }
+    static func recognize(_ data:Data) async throws -> Scan {
+        try await recognizeWithText(data).scan
+    }
+    static func recognizeWithText(_ data:Data) async throws -> (text:String,scan:Scan) {
+        let text = try ocrText(data)
         if text.localizedCaseInsensitiveContains("DropLog Test Pattern") {
-            return Scan(kind:.unknown,notes:"setupTest")
+            return (text,Scan(kind:.unknown,notes:"setupTest"))
         }
-        return DashScreenParser.parse(text)
+        return (text,DashScreenParser.parse(text))
     }
     static func notification(_ message:String,flagged:Bool) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
@@ -26,9 +32,20 @@ enum Capture {
         return content
     }
     @MainActor static func run(_ data:Data,inApp:Bool = false) async throws -> String {
-        // Start the independent image event before Vision, even if OCR later fails.
-        let queued = Webhook.sendScreenshot(data,inApp:inApp)
-        let scan = try await recognize(data)
+        let result:(text:String,scan:Scan)
+        do {
+            result = try await recognizeWithText(data)
+        } catch {
+            _ = await Webhook.sendScreenshot(text:"",kind:.unknown,inApp:inApp,ocrError:true)
+            throw error
+        }
+        let queued = Webhook.configuredTarget != nil
+        async let local = processLocally(result.scan,inApp:inApp,queued:queued)
+        _ = await Webhook.sendScreenshot(text:result.text,kind:result.scan.kind,inApp:inApp)
+        return try await local
+    }
+
+    @MainActor private static func processLocally(_ scan:Scan,inApp:Bool,queued:Bool) async throws -> String {
         if scan.kind == .unknown && scan.notes == "setupTest" {
             UserDefaults.standard.set(true,forKey:"scanChecked")
             return "Scan Drop connected"

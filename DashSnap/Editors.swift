@@ -4,24 +4,80 @@ import SwiftData
 struct OrderSelection:Identifiable {
     let id = UUID()
     var order:CompletedOrder?
+    var active:ActiveOrder?
+}
+
+// Snapshot both pending blobs so a new scan cannot be completed by an old sheet.
+struct ActiveOrder {
+    let scan:Scan
+    let heldData:Data
+    let offerData:Data
+
+    @MainActor init?(_ store:Store) {
+        guard let current = store.pending.held ?? store.pending.offer else { return nil }
+        scan = current
+        heldData = store.pending.data
+        offerData = store.pending.offerData
+    }
+}
+
+enum CompletionError:String,LocalizedError {
+    case invalid = "Enter a payout greater than $0.00."
+    case changed = "The active order changed. Close this sheet and try again."
+    var errorDescription:String? { rawValue }
+}
+
+extension Store {
+    func completeActive(_ active:ActiveOrder,payout:String) throws {
+        let input = payout.clean.replacingOccurrences(of:",",with:".")
+        guard !input.cap(#"\A(?:[0-9]+(?:\.[0-9]{0,2})?|\.[0-9]{1,2})\z"#,0).isEmpty,
+              let value = Double(input),value.isFinite,value > 0 else { throw CompletionError.invalid }
+        guard pending.data == active.heldData,pending.offerData == active.offerData else {
+            throw CompletionError.changed
+        }
+        _ = try process(Scan(kind:.payout,pay:value))
+    }
+
+    func saveGate(_ value:String,original:String,full:String) throws {
+        guard !full.house.clean.isEmpty,value.clean != original.clean else { return }
+        record(full).gate = value.clean
+        try db.save()
+        emit("address_update",full:full)
+    }
 }
 
 @MainActor struct OrderEditor:View {
     @Environment(\.dismiss) private var dismiss
     let db = Store.shared
     let order:CompletedOrder?
+    let active:ActiveOrder?
+    let originalGate:String
+    @State private var gate:String
+    @State private var savedAddress:String?
     @State private var row:[String]
     @State private var unit:String
     @State private var date:Date
     @State private var confirm = false
     @State private var error = ""
 
-    init(_ order:CompletedOrder?) {
+    init(_ order:CompletedOrder?,active:ActiveOrder? = nil) {
         self.order = order
+        self.active = active
+        let full = active?.scan.full ?? order?.full ?? ""
+        let original = Store.shared.gate(full)
+        originalGate = original
+        _gate = State(initialValue:original)
         var r = order?.fields ?? ["","","","","","false","","","","","","","","false","false",""]
+        if let h = active?.scan {
+            r[2] = h.address
+            r[3] = h.store
+            r[4] = h.pay > 0 ? money(h.pay) : ""
+            r[7] = String(h.items)
+            r[9] = String(h.miles)
+        }
         r[2] = r[2].house
         _row = State(initialValue:r)
-        _unit = State(initialValue:order?.unit ?? "")
+        _unit = State(initialValue:active?.scan.unit ?? order?.unit ?? "")
         let f = DateFormatter()
         f.locale = Locale(identifier:"en_US_POSIX")
         var parsed:Date?
@@ -39,18 +95,32 @@ struct OrderSelection:Identifiable {
         NavigationStack {
             Form {
                 Section("Delivery") {
-                    TextField("Address",text:$row[2])
-                    TextField("Unit (optional)",text:$unit)
-                    TextField("Store",text:$row[3])
-                    DatePicker("Delivered",selection:$date)
+                    if let h = active?.scan {
+                        LabeledContent("Address",value:h.full.isEmpty ? "No held address" : h.full)
+                        if !h.store.isEmpty { LabeledContent("Store",value:h.store) }
+                    } else {
+                        Group {
+                            TextField("Address",text:$row[2])
+                            TextField("Unit (optional)",text:$unit)
+                            TextField("Store",text:$row[3])
+                            DatePicker("Delivered",selection:$date)
+                        }.disabled(savedAddress != nil)
+                    }
+                    TextField("Gate code (optional)",text:$gate).autocorrectionDisabled()
                 }
                 Section("Order") {
                     field("Payout",11)
-                    field("Offer pay",4)
-                    field("Items",7)
-                    field("Miles",9)
-                }
-                if let order {
+                    if active != nil {
+                        LabeledContent("Offer pay",value:row[4].isEmpty ? "Use payout" : "$"+row[4])
+                        LabeledContent("Items",value:row[7])
+                        LabeledContent("Miles",value:row[9])
+                    } else {
+                        field("Offer pay",4)
+                        field("Items",7)
+                        field("Miles",9)
+                    }
+                }.disabled(savedAddress != nil)
+                if let order, savedAddress == nil {
                     Button("Delete order",role:.destructive) { confirm = true }
                         .confirmationDialog("Delete this order?",isPresented:$confirm) {
                             Button("Delete order",role:.destructive) {
@@ -59,7 +129,7 @@ struct OrderSelection:Identifiable {
                         }
                 }
                 if !error.isEmpty { Text(error).foregroundStyle(.red) }
-            }.navigationTitle(order == nil ? "New order" : "Edit order")
+            }.navigationTitle(active != nil ? "Complete order" : (order == nil ? "New order" : "Edit order"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
@@ -74,13 +144,31 @@ struct OrderSelection:Identifiable {
         }
     }
     func save() {
+        do {
+            if savedAddress == nil {
+                if let active {
+                    try db.completeActive(active,payout:row[11])
+                    savedAddress = active.scan.full
+                } else {
+                    savedAddress = try saveManual()
+                }
+            }
+            if let savedAddress {
+                try db.saveGate(gate,original:originalGate,full:savedAddress)
+                dismiss()
+            }
+        } catch {
+            self.error = (savedAddress == nil ? "" : "Order saved. Gate update failed. ")+error.localizedDescription
+        }
+    }
+    func saveManual() throws -> String? {
         var r = row
-        guard !r[2].house.isEmpty else { error = "Enter an address."; return }
+        guard !r[2].house.isEmpty else { error = "Enter an address."; return nil }
         for i in [11,4,7,9] {
             if i != 11 && r[i].clean.isEmpty { continue }
             let value = r[i].clean.replacingOccurrences(of:",",with:".").replacingOccurrences(of:"$",with:"")
             guard let n = Double(value),n.isFinite,n >= 0,i != 7 || Int(value) != nil else {
-                error = "Check the payout, offer pay, items and miles."; return
+                error = "Check the payout, offer pay, items and miles."; return nil
             }
             r[i] = i == 11 || i == 4 ? money(n) : value
         }
@@ -89,8 +177,8 @@ struct OrderSelection:Identifiable {
         r[1] = stamp("HH:mm:ss",date)
         let u = unit.clean.isEmpty ? r[2].unitID : unit.clean
         r[2] = r[2].house
-        do { try db.manual(order,row:r,unit:u); dismiss() }
-        catch { self.error = error.localizedDescription }
+        try db.manual(order,row:r,unit:u)
+        return r[2] + (u.isEmpty ? "" : ", Apt "+u)
     }
 }
 

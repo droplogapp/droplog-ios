@@ -34,10 +34,7 @@ struct Page<Content:View>:View {
                     Text(title).font(.system(.largeTitle,design:.rounded,weight:.bold))
                     if let add { Button(action:add) { Image(systemName:"plus.circle.fill").font(.title2) }.accessibilityLabel("Add") }
                     Spacer()
-                    HStack(spacing:5) {
-                        Image(systemName:"bolt.fill").foregroundStyle(Color.peach)
-                        Text("DropLog").font(.system(.subheadline,design:.rounded,weight:.bold))
-                    }.foregroundStyle(Color.iris)
+                    Text("DropLog").font(.system(.subheadline,design:.rounded,weight:.bold)).foregroundStyle(Color.iris)
                 }.padding(.top,8)
                 content()
             }.padding(.horizontal,18).padding(.bottom,28)

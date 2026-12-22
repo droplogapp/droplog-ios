@@ -423,31 +423,100 @@ final class DashSnapTests:XCTestCase {
         XCTAssertEqual(content.interruptionLevel,.active)
     }
 
-    @MainActor func testScreenshotWebhookJPEG() throws {
+    @MainActor func testScreenshotWebhookVisionText() async throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        for (width,height,inApp) in [(960,1920,true),(1920,960,false),(120,240,false)] {
-            let size = CGSize(width:width,height:height)
-            let bytes = UIGraphicsImageRenderer(size:size,format:format).pngData { context in
-                UIColor.purple.setFill()
-                context.fill(CGRect(origin:.zero,size:size))
-            }
-            let payload = try XCTUnwrap(HookPayload.screenshot(bytes,inApp:inApp))
-            let json = try XCTUnwrap(JSONSerialization.jsonObject(with:JSONEncoder().encode(payload)) as? [String:Any])
-            XCTAssertEqual(json["event"] as? String,"screenshot")
-            XCTAssertEqual(json["mime_type"] as? String,"image/jpeg")
-            XCTAssertEqual(json["in_app"] as? Bool,inApp)
-            XCTAssertNotNil(json["timestamp"])
-            XCTAssertNil(json["scan"])
-            let encoded = try XCTUnwrap(json["image_base64"] as? String)
-            let jpeg = try XCTUnwrap(Data(base64Encoded:encoded))
-            XCTAssertTrue(jpeg.starts(with:[0xff,0xd8,0xff]))
-            let image = try XCTUnwrap(UIImage(data:jpeg)?.cgImage)
-            XCTAssertEqual(max(image.width,image.height),min(1280,max(width,height)))
-            XCTAssertEqual(image.width*height,image.height*width)
+        let size = CGSize(width:1000,height:400)
+        let image = UIGraphicsImageRenderer(size:size,format:format).pngData { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin:.zero,size:size))
+            ("DropLog Test Pattern" as NSString).draw(at:CGPoint(x:40,y:80),
+                withAttributes:[.font:UIFont.systemFont(ofSize:50,weight:.medium),.foregroundColor:UIColor.black])
         }
-        XCTAssertNil(HookPayload.screenshot(Data(),inApp:true))
+        let result = try await Capture.recognizeWithText(image)
+        let scan = try await Capture.recognize(image)
+        XCTAssertFalse(result.text.isEmpty)
+        XCTAssertEqual(scan.notes,"setupTest")
+        XCTAssertEqual(result.scan.notes,scan.notes)
+        XCTAssertEqual(result.scan.kind,.unknown)
+        for inApp in [true,false] {
+            let payload = HookPayload.screenshot(text:result.text,kind:result.scan.kind,inApp:inApp)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with:JSONEncoder().encode(payload)) as? [String:Any])
+            XCTAssertEqual(Set(json.keys),["event","timestamp","scan_kind","ocr_text","in_app"])
+            XCTAssertEqual(json["event"] as? String,"screenshot")
+            XCTAssertEqual(json["in_app"] as? Bool,inApp)
+            XCTAssertEqual(json["scan_kind"] as? String,"unknown")
+            XCTAssertEqual(json["ocr_text"] as? String,result.text)
+        }
+    }
+
+    func testScreenshotLimitsAndError() throws {
+        for value in ["A","💡\n\"/"] {
+            let text = String(repeating:value,count:8100)
+            let payload = HookPayload.screenshot(text:text,kind:.offer,inApp:false)
+            let prefix = try XCTUnwrap(payload.ocr_text)
+            XCTAssertTrue(text.hasPrefix(prefix))
+            if value == "A" { XCTAssertEqual(prefix.count,8000) }
+            XCTAssertEqual(payload.ocr_truncated,true)
+            XCTAssertEqual(payload.scan_kind,"offer")
+            XCTAssertLessThan(try JSONEncoder().encode(payload).count,10000)
+        }
+        let failed = HookPayload.screenshot(text:"",kind:.unknown,inApp:false,ocrError:true)
+        XCTAssertEqual(failed.ocr_text,"")
+        XCTAssertEqual(failed.ocr_error,true)
+    }
+
+    @MainActor func testActiveCompletion() async throws {
+        let db = try Store(memory:true)
+        _ = try db.process(Scan(kind:.offer,address:"123 Main St",store:"Example Market",pay:12,miles:2,minutes:30,items:3,units:4,hasPlus:true))
+        _ = try db.process(Scan(kind:.dropoff,address:"123 Main St",unit:"2"))
+        db.pending.held?.items = 6
+        db.pending.held?.miles = 3.5
+        let active = try XCTUnwrap(ActiveOrder(db))
+        for input in ["","0","-1","invalid","1.234"] {
+            XCTAssertThrowsError(try db.completeActive(active,payout:input))
+        }
+        XCTAssertTrue(db.orders.isEmpty)
+        try db.completeActive(active,payout:"15.25")
+        XCTAssertThrowsError(try db.completeActive(active,payout:"15.25"))
+        XCTAssertEqual(db.orders.count,1)
+        let order = try XCTUnwrap(db.orders.first)
+        XCTAssertEqual(order.unit,"2")
+        XCTAssertEqual([3,4,7,9,11,12,15].map { order.fields[$0] },
+                       ["Example Market","12.00","6","3.5","15.25","3.25","Estimate 30 min | Apt 2"])
+        XCTAssertNil(db.pending.held)
+        XCTAssertNil(db.pending.offer)
+        XCTAssertEqual(db.record(order.full).fields[2],"1")
+        XCTAssertEqual(db.record(order.full).fields[4],"3.25")
+    }
+
+    @MainActor func testActiveOfferOnly() async throws {
+        let db = try Store(memory:true)
+        _ = try db.process(Scan(kind:.offer,address:"123 Main St"))
+        try db.completeActive(XCTUnwrap(ActiveOrder(db)),payout:"10")
+        XCTAssertEqual(db.orders.first?.fields[4],"10.00")
+        XCTAssertEqual(db.orders.first?.fields[12],"0.00")
+        XCTAssertNil(db.pending.offer)
+    }
+
+    @MainActor func testOrderGateOverride() async throws {
+        let db = try Store(memory:true)
+        let full = "123 Main St, Apt 2"
+        _ = try db.load(.gate_codes,CSV.gate_codes.header+"\nMain St,,,,0001,true,,test")
+        XCTAssertEqual(db.gate(full),"0001")
+        try db.saveGate("0001",original:db.gate(full),full:full)
+        XCTAssertTrue(db.addresses.isEmpty)
+        let apt = db.ensureApartment(full)
+        apt.fields[5] = "0002"
+        try db.saveGate("0002",original:db.gate(full),full:full)
+        XCTAssertTrue(db.addresses.isEmpty)
+        try db.saveGate(" 0003 ",original:db.gate(full),full:full)
+        XCTAssertEqual(db.gate(full),"0003")
+        try db.saveGate("",original:db.gate(full),full:full)
+        XCTAssertEqual(db.record(full).gate,"")
+        XCTAssertEqual(db.gate(full),"0002")
+        XCTAssertEqual(db.gates.first?.fields[4],"0001")
     }
 
     func testDailyGoal() {

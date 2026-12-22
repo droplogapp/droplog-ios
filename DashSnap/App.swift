@@ -63,20 +63,28 @@ import UniformTypeIdentifiers
                                 save()
                             }.font(.subheadline)
                         }
-                        if store.flagged(h.full) {
-                            Label("DO NOT DELIVER",systemImage:"exclamationmark.triangle.fill")
-                                .font(.headline.bold()).foregroundStyle(.white).padding(10)
-                                .frame(maxWidth:.infinity).background(Color(red:0.76,green:0.04,blue:0.08),in:RoundedRectangle(cornerRadius:12))
-                        }
-                        if store.pending.held == nil { ActiveMetrics(offer:h) }
-                        RowTitle(h.full.isEmpty ? "Address not visible" : h.full,h.notes,"mappin.and.ellipse",.sea)
-                        let gate = store.gate(h.full)
-                        if !gate.isEmpty {
-                            Label("Gate  "+gate,systemImage:"key.fill")
-                                .font(.subheadline.bold()).foregroundStyle(Color.peach)
-                                .padding(.horizontal,12).padding(.vertical,7)
-                                .background(Color.peach.opacity(0.12),in:Capsule())
-                        }
+                        Button {
+                            editor = OrderSelection(active:ActiveOrder(store))
+                        } label: {
+                            VStack(alignment:.leading,spacing:12) {
+                                if store.flagged(h.full) {
+                                    Label("DO NOT DELIVER",systemImage:"exclamationmark.triangle.fill")
+                                        .font(.headline.bold()).foregroundStyle(.white).padding(10)
+                                        .frame(maxWidth:.infinity).background(Color(red:0.76,green:0.04,blue:0.08),in:RoundedRectangle(cornerRadius:12))
+                                }
+                                if store.pending.held == nil { ActiveMetrics(offer:h) }
+                                RowTitle(h.full.isEmpty ? "Address not visible" : h.full,h.notes,"mappin.and.ellipse",.sea)
+                                let gate = store.gate(h.full)
+                                if !gate.isEmpty {
+                                    Label("Gate  "+gate,systemImage:"key.fill")
+                                        .font(.subheadline.bold()).foregroundStyle(Color.peach)
+                                        .padding(.horizontal,12).padding(.vertical,7)
+                                        .background(Color.peach.opacity(0.12),in:Capsule())
+                                }
+                                Label("Tap to enter payout",systemImage:"dollarsign.circle")
+                                    .font(.subheadline.bold()).foregroundStyle(Color.iris)
+                            }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
                         HStack(spacing:12) {
                             metric("Items","bag",input(\.items),.numberPad)
                             metric("Miles","road.lanes",input(\.miles),.decimalPad)
@@ -96,7 +104,7 @@ import UniformTypeIdentifiers
                     }.card(14)
                     }.buttonStyle(.plain)
                 }
-            }.sheet(item:$editor) { OrderEditor($0.order) }.onChange(of:photo) { _,item in
+            }.sheet(item:$editor) { OrderEditor($0.order,active:$0.active) }.onChange(of:photo) { _,item in
                     guard let item else { return }
                     busy = true
                     Task {
@@ -124,8 +132,14 @@ import UniformTypeIdentifiers
             guard let n = (store.pending.held ?? store.pending.offer)?[keyPath:key], n != .zero else { return "" }
             return String(n)
         },set:{ value in
-            if store.pending.held != nil { store.pending.held?[keyPath:key] = T(value) ?? .zero }
-            else { store.pending.offer?[keyPath:key] = T(value) ?? .zero }
+            let number = T(value) ?? .zero
+            if let held = store.pending.held {
+                store.pending.held?[keyPath:key] = number
+                // Payout falls back to the offer when a held metric is cleared.
+                if let offer = store.pending.offer, store.matches(offer,held) {
+                    store.pending.offer?[keyPath:key] = number
+                }
+            } else { store.pending.offer?[keyPath:key] = number }
             save()
         })
     }
