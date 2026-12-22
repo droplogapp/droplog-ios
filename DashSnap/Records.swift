@@ -17,16 +17,16 @@ extension Store {
         apartments.append(a)
         return a
     }
-    func accessLines(_ full:String,showName:Bool) -> [String] {
+    func accessLines(_ full:String) -> [String] {
         guard !full.isEmpty else { return [] }
         let apt = apartment(full)?.fields
-        let code = gate(full)
+        let code = gate(full).clean
         var lines = [String]()
         if !code.isEmpty { lines.append("Gate: "+code) }
         if let apt {
-            if showName && !apt[0].isEmpty { lines.append(apt[0]) }
-            if code.isEmpty && ["true","1","yes","y"].contains(apt[4].lowercased()) && !apt[7].isEmpty {
-                lines.append(apt[7])
+            if !apt[0].clean.isEmpty { lines.append(apt[0].clean) }
+            if code.isEmpty && ["true","1","yes","y"].contains(apt[4].clean.lowercased()) {
+                lines.append("Gated, no code")
             }
         }
         return lines

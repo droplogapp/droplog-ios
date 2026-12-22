@@ -74,17 +74,37 @@ enum DashScreenParser {
             let unit:String
             let rank:Int
             let pickup:Bool
+            let belowPrice:Bool
         }
         var candidates:[Candidate] = []
         var labeled = false
         let lines = t.components(separatedBy:.newlines).map(\.clean).filter { !$0.isEmpty }
-        for (index,line) in lines.enumerated() {
-            let pickup = isOffer && lines[max(0,index-2)..<index].contains { above in
-                if !s.store.isEmpty && above.localizedCaseInsensitiveContains(s.store) { return true }
-                if !above.cap(#"(?:^(?:store|pick ?up|shop at|merchant)\b|\b\d+\s+items?\b)"#,0).isEmpty { return true }
-                return !above.cap(#"^[•·\s-]*[a-z][a-z0-9 .&'’()•·-]+$"#,0).isEmpty &&
-                    above.cap(#"^(?:deliver|customer|drop|address|accept|decline|guaranteed|offer|total|directions|map|estimated|shop and deliver)\b"#,0).isEmpty
+        let priceIndex = isOffer ? lines.firstIndex { !$0.cap(price,0).isEmpty } : nil
+
+        // Only the offer sheet has merchants. Street labels on the map are
+        // often immediately above a numbered destination.
+        func pickupContext(at index:Int) -> Bool {
+            guard let priceIndex, index > priceIndex else { return false }
+            let following = lines.dropFirst(index+1).prefix(3)
+            if following.contains(where:{ !$0.cap(#"\b(?:shop for|pick ?up|customer drop[ -]?off)\b"#,0).isEmpty }) {
+                return true
             }
+            let preceding = lines[max(priceIndex+1,index-2)..<index]
+            for above in preceding.reversed() {
+                // Do not carry merchant context past another numbered address.
+                if !above.cap(#"^\d+\s+items?\b"#,0).isEmpty { continue }
+                if !above.cap(#"^\d"#,0).isEmpty { break }
+                if !above.cap(#"^(?:store|pick ?up|shop at|merchant)\b"#,0).isEmpty { return true }
+                if !s.store.isEmpty && above.localizedCaseInsensitiveContains(s.store) { return true }
+                if !above.cap(suffix,0).isEmpty { break }
+                if !above.cap(#"^[•·\s-]*[a-z][a-z0-9 .&'’()•·-]+$"#,0).isEmpty &&
+                    above.cap(#"^(?:deliver|customer|drop|address|accept|decline|guaranteed|offer|total|directions|map|estimated|shop and deliver|shop & deliver)\b"#,0).isEmpty {
+                    return true
+                }
+            }
+            return false
+        }
+        for (index,line) in lines.enumerated() {
             let label = line.cap(#"^(?:deliver to|delivery address|drop[ -]?off|address)\s*:?\s*"#,0)
             let candidate = String(line.dropFirst(label.count)).clean
             defer { labeled = !label.isEmpty && candidate.isEmpty }
@@ -95,17 +115,24 @@ enum DashScreenParser {
             guard !house.cap(#"\s+[a-z]"#,0).isEmpty else { continue }
             let marked = labeled || !label.isEmpty
             let rank = (house.cap(suffix,0).isEmpty ? 1 : 4) + (marked ? (isOffer ? 6 : 2) : 0)
-            candidates.append(Candidate(house:house,unit:location.unitID,rank:rank,pickup:pickup && !marked))
+            let belowPrice = priceIndex.map { index > $0 } ?? false
+            candidates.append(Candidate(house:house, unit:location.unitID, rank:rank,
+                                        pickup:belowPrice && !marked && pickupContext(at:index),
+                                        belowPrice:belowPrice))
         }
-        // Skip only the first pickup when a credible alternative exists.
-        if isOffer, candidates.count > 1, candidates[0].pickup,
-           candidates.dropFirst().contains(where:{ $0.rank >= candidates[0].rank }) {
-            candidates.removeFirst()
+        // Retain a lone pickup as a fallback if OCR missed the destination.
+        // Weak number-and-word fragments must not displace a real street.
+        if candidates.contains(where:{ !$0.pickup && $0.rank >= 4 }) {
+            candidates.removeAll { $0.pickup }
         }
-        // Vision reads pickup before dropoff. Reverse only unlabelled offer ties
-        // so max still uses a strict ordering and explicit destinations win.
-        if isOffer && !candidates.contains(where:{ $0.rank > 4 }) { candidates.reverse() }
-        if let best = candidates.max(by:{ $0.rank < $1.rank }) {
+        var winner:Candidate?
+        for candidate in candidates {
+            guard let current = winner else { winner = candidate; continue }
+            let sheetTie = candidate.rank == current.rank && candidate.rank <= 4 &&
+                candidate.belowPrice && current.belowPrice
+            if candidate.rank > current.rank || sheetTie { winner = candidate }
+        }
+        if let best = winner {
             s.address = best.house
             s.unit = best.unit
         }

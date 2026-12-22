@@ -26,13 +26,15 @@ enum Capture {
         return content
     }
     @MainActor static func run(_ data:Data,inApp:Bool = false) async throws -> String {
+        // Start the independent image event before Vision, even if OCR later fails.
+        let queued = Webhook.sendScreenshot(data,inApp:inApp)
         let scan = try await recognize(data)
         if scan.kind == .unknown && scan.notes == "setupTest" {
             UserDefaults.standard.set(true,forKey:"scanChecked")
             return "Scan Drop connected"
         }
         let message = try Store.shared.process(scan)
-        if message.isEmpty { return "" }
+        if message.isEmpty { return queued ? "Queued for webhook" : "" }
         let store = Store.shared
         let flagged = (scan.kind == .offer && store.flagged(scan.full)) ||
             (scan.kind == .dropoff && store.flagged(store.pending.held?.full ?? scan.full))

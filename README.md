@@ -22,7 +22,7 @@ Verify OCR before relying on access information. A hash on an address line indic
 
 ## Correct and back up
 
-Today → + adds an order. Choose All orders to edit or delete older entries. Lookup → + adds an address, apartment or street. Tap a location to edit its details, including flags on the address or unit.
+Today → Add Order adds a manual order. Use Set goal on the skyline card for a recurring daily target. Today’s payouts update progress automatically. Edit the goal or clear it with zero. Choose All orders to edit or delete older entries. Lookup → + adds an address, apartment or street. Tap a location to edit its details, including flags on the address or unit.
 
 Sync / CSV → Backup All (4 CSVs) opens the share sheet. Save all four files together in a private location. To restore, import addresses, apartments, gate codes and completed orders using the matching buttons. Backup notes preserve address gate overrides and base pay/tips with DropLog markers. Standard order exports omit those markers. Backup files contain sensitive information in plain text. Settings, Keychain tokens and pending scans are excluded.
 
@@ -30,11 +30,17 @@ Offers without a unit show order history for the entire house. Specifying a unit
 
 DropLog does not extract customer names. Keep personal details out of manual notes and imported files. Existing notes can contain older text. To start over, review a private backup first and use Sync / CSV → Clear All Local Data. Confirming removes delivery records and pending scans on this device. It does not delete settings, exported files or data already received by another service.
 
+## Optional GitHub CSV pull
+
+In Sync / CSV, enter the repository as owner/repo and the branch (default main). Put the four UTF-8 backup files at the root of that branch. Use a private repository for delivery data. Leave GitHub Token blank for public files. For private access use a fine-grained token scoped to that repository with [Contents read permission](https://docs.github.com/en/rest/repos/contents#get-repository-content). Save it explicitly or enter it before pulling. Tokens are kept in the device Keychain per repository. Remove token switches that repository back to anonymous requests.
+
+Pull CSVs from GitHub imports addresses.csv, apartments.csv, gate_codes.csv and completed_orders.csv using the same merge rules as Files. The timestamped counts include updates. Missing files are skipped. If all four return 404, verify the branch, file names and repository access. This feature makes no scheduled requests and never uploads CSVs.
+
 ## Optional AI Webhook
 
 Off by default. Enter an HTTPS endpoint and bearer token in Settings, enable the toggle and tap Test Webhook. The test sends a test event without customer data. The token is stored in the iOS Keychain for that endpoint. Changing the URL or token disables sync until enabled again.
 
-Events are HTTPS JSON POSTs with a bearer authorization header. Each contains event and an ISO 8601 timestamp. Depending on the event, scan, source, order, address, apartment and street contain the relevant data. Event names are offer, dropoff, payout, manual_order and address_update. Order deletion uses manual_order with deleted set to true. Sending is best effort, with no retry queue. Offline failures or app suspension can interrupt delivery. Check last sync in Settings. Only enable this for a trusted recipient authorized to receive addresses, gate codes and pay. Free-text notes are excluded from webhook events. No screenshot images are transmitted.
+Events are HTTPS JSON POSTs with a bearer authorization header. Each contains event and an ISO 8601 timestamp. Depending on the event, scan, source, order, address, apartment and street contain the relevant data. Event names are screenshot, offer, dropoff, payout, manual_order and address_update. Order deletion uses manual_order with deleted set to true. Sending is best effort, with no retry queue. Offline failures or app suspension can interrupt delivery. Check last sync in Settings. Only enable this for a trusted recipient authorized to receive addresses, gate codes and pay. Free-text notes are excluded from structured records. When enabled, every Scan Drop or picker image goes to your endpoint before classification, including unknown screens and the setup test. Images may show names, messages, addresses or other private content. The screenshot event contains image_base64 (JPEG, 1280 px maximum side, quality 0.72), mime_type (image/jpeg) and in_app (true for the picker). Recognized scans also produce their existing structured events. Delivery order is not guaranteed.
 
 ## Development
 

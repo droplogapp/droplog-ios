@@ -94,21 +94,78 @@ struct Dusk:View {
     }
 }
 
+struct DailyGoal {
+    let target:Double
+    let total:Double
+    init(target:Double,total:Double) {
+        self.target = (target * 100).rounded() / 100
+        self.total = (total * 100).rounded() / 100
+    }
+    var isSet:Bool { target > 0 }
+    var remaining:Double { isSet ? max(0,(target*100-total*100).rounded()/100) : 0 }
+    var progress:Double { isSet ? min(1,max(0,total/target)) : 0 }
+    var status:String {
+        guard isSet else { return "" }
+        if remaining > 0 { return "$"+money(remaining)+" left" }
+        return total > target ? "Goal met · +$"+money(total-target) : "Goal met"
+    }
+}
+
 struct Earnings:View {
+    @AppStorage("dailyEarningsGoal") private var target = 0.0
+    @State private var draft = ""
+    @State private var editing = false
+    private var amount:Double? {
+        let input = draft.clean.replacingOccurrences(of:",",with:".")
+        if input.isEmpty { return 0 }
+        guard let n = Double(input),n >= 0,(n*100).isFinite else { return nil }
+        return (n*100).rounded()/100
+    }
     let orders:[CompletedOrder]
     var body:some View {
         let total = orders.reduce(0) { $0 + $1.fields[11].amount }
         VStack(alignment:.leading,spacing:8) {
-            Text("Today’s earnings").eyebrow()
+            let goal = DailyGoal(target:target,total:total)
+            HStack {
+                Text("Today’s earnings").eyebrow()
+                Spacer()
+                Button {
+                    draft = goal.isSet ? money(target) : ""
+                    editing = true
+                } label: {
+                    Label(goal.isSet ? "Edit goal" : "Set goal",systemImage:"target")
+                        .font(.caption.bold()).padding(.horizontal,10).padding(.vertical,7)
+                        .foregroundStyle(.white).background(Color.night.opacity(0.82),in:Capsule())
+                }.buttonStyle(.plain)
+            }
             Text("$"+money(total)).font(.system(size:46,weight:.bold,design:.rounded))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
             HStack(spacing:12) {
                 Label(orders.count == 1 ? "1 order" : "\(orders.count) orders",systemImage:"bag.fill")
                 if !orders.isEmpty { Text("$"+money(total / Double(orders.count))+" avg") }
-            }.font(.footnote.bold()).padding(.top,12)
+            }.font(.footnote.bold()).padding(.top,4)
+            if goal.isSet {
+                VStack(alignment:.leading,spacing:8) {
+                    HStack {
+                        Text("Goal $"+money(target))
+                        Spacer()
+                        Text(goal.status).foregroundStyle(Color.sea)
+                    }.font(.footnote.bold()).monospacedDigit()
+                    ProgressView(value:goal.progress).tint(Color.sea)
+                        .accessibilityLabel("Daily earnings goal")
+                }.padding(12).background(Color.night.opacity(0.85),in:RoundedRectangle(cornerRadius:14))
+            }
         }.padding(20).frame(maxWidth:.infinity,minHeight:172,alignment:.leading)
             .background(Dusk()).clipShape(RoundedRectangle(cornerRadius:26))
             .overlay(RoundedRectangle(cornerRadius:26).stroke(.white.opacity(0.13)))
+            .alert("Daily earnings goal",isPresented:$editing) {
+                TextField("Amount in dollars",text:$draft).keyboardType(.decimalPad)
+                Button("Save") { if let amount { target = amount } }.disabled(amount == nil)
+                if target > 0 { Button("Clear goal",role:.destructive) { target = 0 } }
+                Button("Cancel",role:.cancel) {}
+            } message: {
+                Text("Set a daily target in dollars. Enter 0 to clear it.")
+            }
     }
 }
 struct Tile:View {

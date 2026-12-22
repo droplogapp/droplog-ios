@@ -39,11 +39,17 @@ import UniformTypeIdentifiers
         let orders = store.today
         let pickerTitle = busy ? "Reading…" : "Analyze Screenshot"
         NavigationStack {
-            Page(title:"Today",add:{ editor = OrderSelection() }) {
+            Page(title:"Today") {
                 Earnings(orders:orders)
                 PhotosPicker(selection:$photo,matching:.images) {
                     Label(pickerTitle,systemImage:"text.viewfinder").primaryAction()
                 }.buttonStyle(.plain).disabled(busy)
+                Button { editor = OrderSelection() } label: {
+                    Label("Add Order",systemImage:"plus.circle.fill")
+                        .font(.subheadline.bold()).foregroundStyle(Color.iris)
+                        .frame(maxWidth:.infinity).padding(.vertical,10)
+                        .background(Color.iris.opacity(0.12),in:RoundedRectangle(cornerRadius:14))
+                }.buttonStyle(.plain)
                 if !result.isEmpty { Text(result).font(.callout).card() }
                 if let h = store.pending.held ?? store.pending.offer {
                     VStack(alignment:.leading,spacing:16) {
@@ -177,6 +183,7 @@ struct ShareBackup:UIViewControllerRepresentable {
     let store = Store.shared
     @State private var type = CSV.addresses
     @State private var picking = false
+    @State private var pulling = false
     @State private var status = ""
     @State private var file:URL?
     @State private var backup:BackupFiles?
@@ -205,6 +212,11 @@ struct ShareBackup:UIViewControllerRepresentable {
                         }.buttonStyle(.plain)
                     }
                 }
+                .disabled(pulling)
+                GitHubPullCard(store:store,pulling:$pulling) {
+                    file = nil
+                    status = ""
+                }
                 Text("Export orders").eyebrow().padding(.top,8)
                 VStack(spacing:16) {
                     Button { export(store.today,"today") } label: { RowTitle("Today","\(store.today.count) orders","calendar",.sea) }
@@ -214,7 +226,7 @@ struct ShareBackup:UIViewControllerRepresentable {
                 if let file { ShareLink(item:file) { Label("Share "+file.lastPathComponent,systemImage:"square.and.arrow.up").primaryAction() } }
                 if !status.isEmpty { Text(status).font(.callout) }
                 Button("Clear All Local Data",role:.destructive) { confirmingReset = true }
-                    .buttonStyle(.bordered).padding(.top,12)
+                    .buttonStyle(.bordered).padding(.top,12).disabled(pulling)
                     .confirmationDialog("Clear All Local Data?",isPresented:$confirmingReset,titleVisibility:.visible) {
                         Button("Delete all delivery records",role:.destructive) {
                             do {
